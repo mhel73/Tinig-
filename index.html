@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tinig Free — Natural News Voice</title>
+<title>Tinig Free — Customizable Natural Voice</title>
 <meta name="theme-color" content="#0f766e">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%230f766e%22/><path d=%22M18 24h8l12-10v36L26 40h-8z%22 fill=%22white%22/><path d=%22M43 23c5 5 5 13 0 18M48 18c8 8 8 20 0 28%22 fill=%22none%22 stroke=%22white%22 stroke-width=%224%22 stroke-linecap=%22round%22/></svg>">
 <style>
 :root{color-scheme:light;--bg:#eef4f2;--card:#fff;--ink:#102f2c;--muted:#55716c;--line:#cbdcd8;--accent:#0f766e;--on:#fff}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c1f1d;--card:#14302d;--ink:#e8f5f2;--muted:#abc5bf;--line:#28504b;--accent:#4fd1c0;--on:#08201d}}
@@ -45,14 +46,24 @@ audio{width:100%;margin-top:14px}a.download{display:block;text-align:center;marg
 <option value="news">American news anchor — composed and assured</option>
 <option value="documentary">Documentary — calm and warm</option>
 <option value="energetic" selected>Bright news presenter — energetic, clear and bubbly</option>
+<option value="allison">Allison-inspired — warm, bright and conversational</option>
 </select>
+
+<div class="rangehead"><label for="warmth">Voice warmth</label><strong id="wv">58</strong></div>
+<input id="warmth" type="range" min="0" max="100" step="1" value="58">
+
+<div class="rangehead"><label for="clarity">Voice clarity</label><strong id="cv">76</strong></div>
+<input id="clarity" type="range" min="0" max="100" step="1" value="76">
+
+<div class="rangehead"><label for="expression">Expression</label><strong id="ev">72</strong></div>
+<input id="expression" type="range" min="0" max="100" step="1" value="72">
 
 <label for="text">Script</label>
 <textarea id="text" placeholder="Paste your narration script here...">Hello! Here is your news update for today. Follow for tomorrow’s update.</textarea>
 
 <div class="rangehead"><label for="speed">Speaking speed</label><strong id="sv">1.03×</strong></div>
 <input id="speed" type="range" min="0.85" max="1.15" step="0.01" value="1.03">
-<p class="small">Bright, confident delivery with a lively pace. Commas stay inside each sentence for connected phrasing; sentence endings get a short natural pause. Audio downloads preserve the voice engine's native sample rate with consistent peak-level balancing.</p>
+<p class="small">Choose a voice and delivery character, then tune warmth, clarity and expression. Audio downloads preserve the voice engine's native sample rate with consistent peak-level balancing.</p>
 
 <button id="go" type="button">Generate speech</button>
 <p id="msg" role="status" aria-live="polite">Android-friendly mode: checks that WebGPU is actually available before using it. The first visit still needs to download the voice model.</p>
@@ -74,8 +85,18 @@ let modelLoadPromise = null;
 const presets = {
   news: {speed:0.99, pause:0.24, paragraphPause:0.42},
   documentary: {speed:0.95, pause:0.30, paragraphPause:0.58},
-  energetic: {speed:1.03, pause:0.20, paragraphPause:0.38}
+  energetic: {speed:1.03, pause:0.20, paragraphPause:0.38},
+  allison: {speed:1.02, pause:0.18, paragraphPause:0.34}
 };
+
+const controls = [
+  ['warmth','wv'],
+  ['clarity','cv'],
+  ['expression','ev']
+];
+for (const [controlId, valueId] of controls) {
+  $(controlId).addEventListener('input', e => $(valueId).textContent=e.target.value);
+}
 
 function makeWavBlob(samples, sampleRate) {
   // 16-bit mono PCM WAV: broadly compatible and substantially smaller
@@ -149,6 +170,23 @@ function pauseForEnding(value) {
 
 function silenceSamples(seconds, sampleRate) {
   return new Float32Array(Math.max(0,Math.round(seconds*sampleRate)));
+}
+
+function shapeTone(samples, sampleRate, warmthPercent, clarityPercent) {
+  const output=new Float32Array(samples.length);
+  const warmth=warmthPercent/100;
+  const clarity=clarityPercent/100;
+  const cutoff=sampleRate>24000 ? 0.055 : 0.04;
+  let low=0;
+
+  for(let i=0;i<samples.length;i++){
+    low += cutoff*(samples[i]-low);
+    const high=samples[i]-low;
+    const warmthBlend=low*warmth*0.14;
+    const clarityBoost=high*clarity*0.18;
+    output[i]=samples[i]+warmthBlend+clarityBoost;
+  }
+  return output;
 }
 
 async function loadModel() {
@@ -246,6 +284,24 @@ $('style').addEventListener('change', () => {
   const p=presets[$('style').value];
   $('speed').value=p.speed;
   $('sv').textContent=Number(p.speed).toFixed(2)+'×';
+  if ($('style').value === 'allison') {
+    $('warmth').value=64;
+    $('clarity').value=82;
+    $('expression').value=88;
+  } else if ($('style').value === 'documentary') {
+    $('warmth').value=72;
+    $('clarity').value=64;
+    $('expression').value=58;
+  } else if ($('style').value === 'energetic') {
+    $('warmth').value=58;
+    $('clarity').value=76;
+    $('expression').value=72;
+  } else {
+    $('warmth').value=50;
+    $('clarity').value=82;
+    $('expression').value=62;
+  }
+  for (const [controlId, valueId] of controls) $(valueId).textContent=$(controlId).value;
 });
 $('speed').addEventListener('input', e => $('sv').textContent=Number(e.target.value).toFixed(2)+'×');
 
@@ -282,7 +338,9 @@ $('go').addEventListener('click', async () => {
       }
       generated.push(clip.audio);
       if(i<batches.length-1){
-        const pause=batches[i].paragraphEnd ? preset.paragraphPause : batches[i].pauseAfter;
+        const expression=Number($('expression').value)/100;
+        const expressionScale=0.72+(expression*0.72);
+        const pause=(batches[i].paragraphEnd ? preset.paragraphPause : batches[i].pauseAfter)*expressionScale;
         if(pause>0) generated.push(silenceSamples(pause,sampleRate));
       }
       $('progress').value=Math.round(((i+1)/batches.length)*100);
@@ -295,14 +353,19 @@ $('go').addEventListener('click', async () => {
     for(const part of generated){combined.set(part,offset);offset+=part.length;}
 
     // Keep the engine's native sample rate for better speech detail.
-    // Apply gentle peak normalization to make the finished narration
-    // consistently audible without changing the voice identity.
-    let peak=0;
-    for(let i=0;i<combined.length;i++) peak=Math.max(peak,Math.abs(combined[i]));
-    const gain=peak>0 ? Math.min(1.35,0.891/peak) : 1;
-    const mastered=new Float32Array(combined.length);
-    for(let i=0;i<combined.length;i++) mastered[i]=Math.max(-1,Math.min(1,combined[i]*gain));
+    // Shape a subtle tonal profile, then apply gentle peak normalization.
     const exportRate=sampleRate;
+    const warm=shapeTone(
+      combined,
+      exportRate,
+      Number($('warmth').value),
+      Number($('clarity').value)
+    );
+    let peak=0;
+    for(let i=0;i<warm.length;i++) peak=Math.max(peak,Math.abs(warm[i]));
+    const gain=peak>0 ? Math.min(1.35,0.891/peak) : 1;
+    const mastered=new Float32Array(warm.length);
+    for(let i=0;i<warm.length;i++) mastered[i]=Math.max(-1,Math.min(1,warm[i]*gain));
     const blob=makeWavBlob(mastered,exportRate);
 
     if(currentUrl) URL.revokeObjectURL(currentUrl);
